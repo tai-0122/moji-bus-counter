@@ -1,0 +1,974 @@
+<!--
+ * ============================================================================
+ * スクールバス乗車人数カウンター フロントエンド（GitHub Pages 完全全画面PWA版）
+ * ============================================================================
+ * バージョン: 2.9.2 PWA
+ * 更新日時:   2026/12/21
+ * 内容:       google.script.run を fetch(GAS_BUS_API_URL) に置き換え、
+ *             青いGAS帯なし＆ホーム画面アイコン対応の完全全画面PWA化
+ * ============================================================================
+-->
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>乗車人数カウンター</title>
+
+    <!-- ★ iPhoneホーム画面アイコン＆完全全画面設定 -->
+    <link rel="apple-touch-icon" sizes="180x180" href="./icon.png">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="乗車カウンター">
+
+    <!-- ★ Androidホーム画面アイコン設定 -->
+    <link rel="manifest" href="./launcher_manifest.json">
+    <meta name="theme-color" content="#2563eb">
+
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <style>
+        * { -webkit-tap-highlight-color: transparent; }
+        ::-webkit-scrollbar { width: 0px; background: transparent; }
+        .safe-top { padding-top: max(8px, env(safe-area-inset-top)); }
+        .safe-bottom { padding-bottom: max(16px, env(safe-area-inset-bottom)); }
+
+        .lidar-bar { transition: background-color 0.2s ease, border-color 0.2s ease; }
+        .lidar-bar.state-idle { background: #0f172a; border-bottom: 2px solid #334155; color: #f8fafc; }
+        .lidar-bar.state-ok { background: #064e3b; border-bottom: 2px solid #10b981; color: #ecfdf5; }
+        .lidar-bar.state-warn { background: #78350f; border-bottom: 2px solid #f59e0b; color: #fffbeb; }
+        .lidar-bar.state-danger { background: #7f1d1d; border-bottom: 2px solid #ef4444; color: #fef2f2; }
+        .lidar-bar.state-critical {
+            background: #991b1b;
+            border-bottom: 3px solid #fca5a5;
+            color: #ffffff;
+            animation: lidarPulseCritical 0.4s infinite alternate;
+        }
+        @keyframes lidarPulseCritical {
+            from { background-color: #991b1b; }
+            to   { background-color: #dc2626; }
+        }
+        .lidar-hidden-input { position: absolute; top: 0; left: 0; width: 100%; height: 100%; opacity: 0; z-index: 1; font-size: 16px; }
+    </style>
+</head>
+<body class="bg-gray-100 text-gray-800 font-sans antialiased min-h-screen flex flex-col relative safe-bottom">
+
+    <!-- 裏設定モーダル -->
+    <div id="settings-modal" class="fixed inset-0 bg-black/70 backdrop-blur-sm hidden items-center justify-center z-[200] p-4 transition-opacity">
+        <div class="bg-white rounded-3xl p-5 sm:p-6 max-w-sm w-full shadow-2xl max-h-[90vh] overflow-y-auto">
+            <div class="flex items-center justify-between border-b pb-2 mb-3">
+                <h3 class="text-lg font-bold text-gray-800"><i class="fas fa-cogs mr-2 text-gray-500"></i>裏設定メニュー</h3>
+                <span class="text-[11px] font-bold bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full">V2.9.2 PWA</span>
+            </div>
+
+            <p class="text-[11px] font-bold text-gray-400 mb-2">🚌 停留所ナビ ＆ 画面設定</p>
+
+            <div class="flex items-center justify-between mb-2.5 bg-gray-50 p-2.5 rounded-lg border border-gray-200">
+                <div class="flex flex-col">
+                    <span class="font-bold text-sm text-gray-800">実機GPSナビ機能</span>
+                    <span class="text-[10px] text-gray-500">スマホのGPSで接近判定＆速度取得</span>
+                </div>
+                <label class="relative inline-flex items-center cursor-pointer">
+                  <input type="checkbox" id="real-gps-toggle-checkbox" class="sr-only peer" onchange="toggleRealGps(this.checked)">
+                  <div class="w-11 h-6 bg-gray-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600"></div>
+                </label>
+            </div>
+
+            <div class="flex items-center justify-between mb-2.5 bg-gray-50 p-2.5 rounded-lg border border-gray-200">
+                <div class="flex flex-col">
+                    <span class="font-bold text-sm text-gray-800">PC用シミュレーター</span>
+                    <span class="text-[10px] text-gray-500">自動でバスが移動します</span>
+                </div>
+                <label class="relative inline-flex items-center cursor-pointer">
+                  <input type="checkbox" id="sim-gps-toggle-checkbox" class="sr-only peer" onchange="toggleGpsSimulation(this.checked)">
+                  <div class="w-11 h-6 bg-gray-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600"></div>
+                </label>
+            </div>
+
+            <div class="flex items-center justify-between mb-2 bg-gray-50 p-2.5 rounded-lg border border-gray-200">
+                <div class="flex flex-col w-2/3">
+                    <span class="font-bold text-xs text-gray-800">GPS接近判定距離</span>
+                    <span class="text-[10px] text-gray-500">接近(黄)と判定する距離</span>
+                </div>
+                <select id="gps-approach-distance" onchange="changeGpsApproachDistance(this.value)" class="w-1/3 bg-white border border-gray-300 text-gray-800 text-xs rounded-lg block p-1.5">
+                    <option value="100">100m</option><option value="200">200m</option><option value="300" selected>300m</option><option value="400">400m</option><option value="500">500m</option>
+                </select>
+            </div>
+
+            <div class="flex items-center justify-between mb-2.5 bg-gray-50 p-2.5 rounded-lg border border-gray-200">
+                <div class="flex flex-col w-2/3">
+                    <span class="font-bold text-xs text-gray-800">GPS通過判定距離</span>
+                    <span class="text-[10px] text-gray-500">通過(緑)と判定する距離</span>
+                </div>
+                <select id="gps-pass-distance" onchange="changeGpsPassDistance(this.value)" class="w-1/3 bg-white border border-gray-300 text-gray-800 text-xs rounded-lg block p-1.5">
+                    <option value="50">50m</option><option value="100" selected>100m</option><option value="200">200m</option><option value="300">300m</option>
+                </select>
+            </div>
+
+            <div class="flex items-center justify-between mb-4 bg-gray-50 p-2.5 rounded-lg border border-gray-200">
+                <div class="flex flex-col">
+                    <span class="font-bold text-sm text-gray-800">画面の常時点灯</span>
+                    <span class="text-[10px] text-gray-500">運行中のスリープを防ぎます</span>
+                </div>
+                <label class="relative inline-flex items-center cursor-pointer">
+                  <input type="checkbox" id="wake-lock-toggle-checkbox" class="sr-only peer" onchange="toggleWakeLock(this.checked)">
+                  <div class="w-11 h-6 bg-gray-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600"></div>
+                </label>
+            </div>
+
+            <div class="border-t pt-3 mt-2 mb-4">
+                <p class="text-[11px] font-bold text-sky-700 mb-2">📡 LiDAR 衝突回避・車間アラート設定</p>
+                <div class="flex items-center justify-between mb-2 bg-sky-50 p-2.5 rounded-lg border border-sky-200">
+                    <div class="flex flex-col">
+                        <span class="font-bold text-sm text-sky-900">LiDAR車間バーを表示</span>
+                        <span class="text-[10px] text-sky-700">OFFで従来通りの画面に戻ります</span>
+                    </div>
+                    <label class="relative inline-flex items-center cursor-pointer">
+                      <input type="checkbox" id="lidar-enabled-toggle" class="sr-only peer" onchange="toggleLidarFeature(this.checked)">
+                      <div class="w-11 h-6 bg-gray-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-sky-600"></div>
+                    </label>
+                </div>
+
+                <div id="lidar-detail-settings" class="space-y-2">
+                    <div class="flex items-center justify-between bg-gray-50 p-2.5 rounded-lg border border-gray-200">
+                        <div class="flex flex-col"><span class="font-bold text-xs text-gray-800">🛰️ 車速連動（GPS）</span><span class="text-[10px] text-gray-500">速度に合わせて推奨車間を自動計算</span></div>
+                        <label class="relative inline-flex items-center cursor-pointer"><input type="checkbox" id="lidar-gps-toggle" class="sr-only peer" onchange="toggleLidarGps(this.checked)"><div class="w-10 h-5 bg-gray-300 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-500"></div></label>
+                    </div>
+                    <div class="flex items-center justify-between bg-gray-50 p-2.5 rounded-lg border border-gray-200">
+                        <div class="flex flex-col"><span class="font-bold text-xs text-gray-800">🔊 アラート音</span><span class="text-[10px] text-gray-500">車間危険＆衝突緊急音を鳴らす</span></div>
+                        <label class="relative inline-flex items-center cursor-pointer"><input type="checkbox" id="lidar-sound-toggle" class="sr-only peer" checked onchange="saveLidarSettings()"><div class="w-10 h-5 bg-gray-300 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-500"></div></label>
+                    </div>
+                    <div class="flex items-center justify-between bg-gray-50 p-2.5 rounded-lg border border-gray-200">
+                        <div class="flex flex-col"><span class="font-bold text-xs text-gray-800">📝 シート記録（車間距離ログ）</span><span class="text-[10px] text-gray-500">スプレッドシートへ自動保存</span></div>
+                        <label class="relative inline-flex items-center cursor-pointer"><input type="checkbox" id="lidar-log-toggle" class="sr-only peer" checked onchange="saveLidarSettings()"><div class="w-10 h-5 bg-gray-300 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-500"></div></label>
+                    </div>
+                    <div class="flex items-center justify-between bg-gray-50 p-2.5 rounded-lg border border-gray-200">
+                        <div class="flex flex-col"><span class="font-bold text-xs text-gray-800">⏱️ 1秒間引き記録</span><span class="text-[10px] text-gray-500">1秒間の最小距離のみ保存</span></div>
+                        <label class="relative inline-flex items-center cursor-pointer"><input type="checkbox" id="lidar-throttle-toggle" class="sr-only peer" checked onchange="saveLidarSettings()"><div class="w-10 h-5 bg-gray-300 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-500"></div></label>
+                    </div>
+                    <div class="flex items-center justify-between bg-gray-50 p-2.5 rounded-lg border border-gray-200">
+                        <div class="flex flex-col"><span class="font-bold text-xs text-gray-800">⚠️ 警報時のみ記録</span><span class="text-[10px] text-gray-500">危険イベントだけ抽出して保存</span></div>
+                        <label class="relative inline-flex items-center cursor-pointer"><input type="checkbox" id="lidar-alert-only-toggle" class="sr-only peer" onchange="saveLidarSettings()"><div class="w-10 h-5 bg-gray-300 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-500"></div></label>
+                    </div>
+                    <div class="flex items-center justify-between bg-gray-50 p-2.5 rounded-lg border border-gray-200">
+                        <span class="font-bold text-xs text-gray-800">🛡️ 安全車間時間</span>
+                        <select id="lidar-param-headway" onchange="saveLidarSettings()" class="bg-white border border-gray-300 text-gray-800 text-xs font-bold rounded-lg p-1.5">
+                            <option value="1.0">1.0 秒</option><option value="1.5">1.5 秒</option><option value="2.0" selected>2.0 秒</option><option value="2.5">2.5 秒</option><option value="3.0">3.0 秒</option><option value="3.5">3.5 秒</option><option value="4.0">4.0 秒</option>
+                        </select>
+                    </div>
+                    <div class="flex items-center justify-between bg-gray-50 p-2.5 rounded-lg border border-gray-200">
+                        <span class="font-bold text-xs text-gray-800">🚨 衝突警報 (TTC)</span>
+                        <select id="lidar-param-ttc" onchange="saveLidarSettings()" class="bg-white border border-gray-300 text-gray-800 text-xs font-bold rounded-lg p-1.5">
+                            <option value="1.0">1.0 秒未満</option><option value="1.5">1.5 秒未満</option><option value="2.0">2.0 秒未満</option><option value="2.5" selected>2.5 秒未満</option><option value="3.0">3.0 秒未満</option><option value="3.5">3.5 秒未満</option><option value="4.0">4.0 秒未満</option><option value="5.0">5.0 秒未満</option>
+                        </select>
+                    </div>
+                    <div class="flex items-center justify-between bg-gray-50 p-2.5 rounded-lg border border-gray-200">
+                        <span class="font-bold text-xs text-gray-800">🅿️ 最低マージン</span>
+                        <select id="lidar-param-mindist" onchange="saveLidarSettings()" class="bg-white border border-gray-300 text-gray-800 text-xs font-bold rounded-lg p-1.5">
+                            <option value="0.5">0.5 m</option><option value="1.0">1.0 m</option><option value="1.5">1.5 m</option><option value="2.0">2.0 m</option><option value="2.5">2.5 m</option><option value="3.0" selected>3.0 m</option><option value="4.0">4.0 m</option><option value="5.0">5.0 m</option><option value="7.0">7.0 m</option><option value="10.0">10.0 m</option>
+                        </select>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2 pt-1">
+                        <button type="button" onclick="startLidarBrakeSim()" class="bg-orange-600 active:bg-orange-700 text-white text-xs font-bold py-2.5 px-2 rounded-lg shadow-sm">💥 急ブレーキテスト</button>
+                        <button type="button" onclick="flushLidarLogsNow(true)" class="bg-slate-600 active:bg-slate-700 text-white text-xs font-bold py-2.5 px-2 rounded-lg shadow-sm">☁️ 未送信ログ送信</button>
+                    </div>
+                </div>
+            </div>
+
+            <button type="button" onclick="closeSettingsModal()" class="w-full bg-slate-800 text-white font-bold py-3.5 rounded-xl shadow-md active:bg-slate-700 transition-colors">閉じる</button>
+        </div>
+    </div>
+
+    <!-- 上部固定エリア -->
+    <div class="sticky top-0 z-50">
+        <header class="safe-top bg-blue-600 text-white px-2 pb-2 sm:px-3 sm:pb-3 shadow-md flex justify-between items-center flex-wrap gap-y-2">
+            <div class="flex items-center space-x-2">
+                <h1 class="text-base sm:text-lg font-bold">🚌 乗車人数カウンター</h1>
+                <div id="save-status" class="text-[10px] bg-blue-700 px-2 py-1 rounded transition-colors duration-300">待機中</div>
+            </div>
+            <div class="flex items-center space-x-1 sm:space-x-2">
+                <div class="flex items-center bg-blue-700 rounded px-1.5 py-1">
+                    <button type="button" onclick="undoState()" id="undo-btn" class="text-white active:text-blue-200 transition-colors disabled:opacity-30 disabled:cursor-not-allowed mr-1 sm:mr-1.5" disabled><i class="fas fa-undo"></i></button>
+                    <span id="history-time" class="text-[9px] sm:text-[10px] text-blue-100 whitespace-nowrap">--:--時点</span>
+                </div>
+                <button type="button" onclick="toggleHandMode()" id="hand-mode-btn" class="text-[10px] sm:text-xs bg-blue-500 active:bg-blue-700 px-1.5 py-1 sm:px-2 sm:py-1.5 rounded shadow-sm flex items-center transition-colors"><i class="fas fa-hand-paper mr-1"></i><span class="hidden sm:inline">左手用</span></button>
+                <button type="button" onclick="clearState()" class="text-[10px] sm:text-xs bg-red-500 active:bg-red-600 px-1.5 py-1 sm:px-2 sm:py-1.5 rounded shadow-sm flex items-center transition-colors"><i class="fas fa-redo-alt mr-1"></i><span class="hidden sm:inline">クリア</span></button>
+                <button type="button" onclick="openSettingsModal()" class="text-white opacity-80 hover:opacity-100 active:opacity-100 px-1 py-1 transition-opacity ml-1" title="設定"><i class="fas fa-cog"></i></button>
+            </div>
+        </header>
+
+        <div id="lidar-bar" class="lidar-bar state-idle hidden px-3 py-1.5 shadow-md relative" onclick="onLidarBarTap(event)">
+            <input type="password" id="lidar-hid-input" class="lidar-hidden-input" autocomplete="new-password" autocorrect="off" autocapitalize="off" spellcheck="false" inputmode="none">
+            <div class="max-w-md mx-auto">
+                <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-baseline gap-2 min-w-0">
+                        <span id="lidar-dist-text" class="text-2xl font-black tracking-tight tabular-nums leading-none">--.-<span class="text-xs font-bold ml-0.5">m</span></span>
+                        <div class="flex flex-col min-w-0">
+                            <span id="lidar-status-text" class="text-xs font-bold truncate">📡 センサー待機中（ここをタップ）</span>
+                            <span id="lidar-sub-text" class="text-[10px] opacity-80 truncate tabular-nums">推奨 --m │ -- km/h │ 未送信:0</span>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                        <button type="button" onclick="testLidarSound(event)" class="bg-white/15 active:bg-white/30 text-white text-xs font-bold px-2 py-1.5 rounded-lg border border-white/20" title="音テスト">🔊</button>
+                        <button type="button" id="lidar-run-btn" onclick="toggleLidarMonitoring(event)" class="bg-red-600/90 active:bg-red-700 text-white text-xs font-bold px-2 py-1.5 rounded-lg border border-white/20" title="計測停止/再開">⏹️</button>
+                    </div>
+                </div>
+                <div class="w-full h-1.5 bg-black/40 rounded-full overflow-hidden mt-1.5">
+                    <div id="lidar-ratio-bar" class="h-full bg-emerald-400 rounded-full transition-all duration-200" style="width: 0%;"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="readonly-banner" class="hidden bg-yellow-100 border-b border-yellow-200 text-yellow-800 text-sm px-4 py-3 shadow-sm flex-col space-y-2 relative z-10 mt-2 mx-2 rounded-lg">
+        <div class="flex items-center justify-between">
+            <span class="font-bold flex items-center"><i class="fas fa-exclamation-triangle mr-2 text-yellow-600"></i>送信済みの実績を表示中（閲覧専用）</span>
+            <button type="button" onclick="unlockReadOnlyMode()" class="bg-yellow-600 text-white text-xs font-bold px-3 py-1.5 rounded active:bg-yellow-700 transition">ロック解除 (再編集)</button>
+        </div>
+        <p class="text-xs text-yellow-700">※この日のこの便は既に日報が送信されています。修正する場合はロックを解除して再送信してください。</p>
+    </div>
+
+    <div id="date-warning-banner" class="hidden bg-orange-100 border-b border-orange-200 text-orange-800 text-sm px-4 py-2 shadow-sm flex items-center relative z-10 mt-2 mx-2 rounded-lg font-bold transition-all">
+        <i class="fas fa-exclamation-triangle mr-2 text-orange-600"></i>⚠️ 現在、過去の日付が選択されています
+    </div>
+
+    <main class="p-2 flex-1 max-w-md mx-auto w-full space-y-2 relative z-10">
+        <div class="bg-white rounded-lg shadow-sm p-3">
+            <div class="flex items-center space-x-2">
+                <input type="date" id="date-input" class="border border-gray-300 rounded p-2 text-sm bg-gray-50 flex-1">
+                <select id="bus-select" class="border border-gray-300 rounded p-2 text-sm bg-gray-50 w-24"><option value="">読込中...</option></select>
+                <select id="flight-select" class="border border-gray-300 rounded p-2 text-sm bg-gray-50 flex-1" disabled><option value="">便名</option></select>
+            </div>
+        </div>
+
+        <div id="stops-container" class="space-y-1.5 hidden"></div>
+
+        <div id="submit-section" class="hidden py-4 pb-8">
+            <button type="button" id="submit-btn" onclick="submitData()" class="w-full bg-green-600 active:bg-green-700 text-white font-bold py-4 px-4 rounded-xl shadow-lg transition duration-200 flex justify-center items-center text-lg">
+                <i class="fas fa-paper-plane mr-2"></i> この便のデータを確定して送信
+            </button>
+            <p class="text-xs text-center text-gray-500 mt-2">※すべての停留所の入力が終わったら押してください。</p>
+            <p class="text-xs text-center text-gray-500 mt-1">Version: 2.9.2 PWA (2026/12/21)</p>
+        </div>
+
+        <div id="readonly-submit-section" class="hidden py-4 pb-8 text-center">
+            <div class="bg-gray-200 text-gray-500 font-bold py-4 px-4 rounded-xl flex justify-center items-center text-lg border border-gray-300 cursor-not-allowed">
+                <i class="fas fa-lock mr-2"></i> 日報送信済みです
+            </div>
+            <p class="text-xs text-gray-500 mt-2">Version: 2.9.2 PWA (2026/12/21)</p>
+        </div>
+
+        <div id="loading-indicator" class="text-center py-10 hidden">
+            <i class="fas fa-spinner fa-spin text-3xl text-blue-500 mb-2"></i>
+            <p class="text-sm text-gray-500">データを読み込んでいます...</p>
+        </div>
+    </main>
+
+    <!-- メモ入力モーダル -->
+    <div id="memo-modal" class="fixed inset-0 bg-black bg-opacity-50 hidden items-center justify-center z-[150] p-4">
+        <div class="bg-white rounded-xl w-full max-w-sm p-5 shadow-2xl">
+            <h3 class="text-lg font-bold mb-3" id="memo-modal-title">メモ入力</h3>
+            <textarea id="memo-input" class="w-full border border-gray-300 rounded-lg p-3 h-24 mb-4 focus:ring-2 focus:ring-blue-500 focus:outline-none resize-none" placeholder="特記事項があれば入力してください..."></textarea>
+            <div class="flex justify-end space-x-3">
+                <button type="button" onclick="closeMemoModal()" class="px-4 py-2 bg-gray-200 text-gray-800 rounded-lg font-semibold">キャンセル</button>
+                <button type="button" id="memo-save-btn" onclick="saveMemo()" class="px-4 py-2 bg-blue-600 text-white rounded-lg font-semibold">保存</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- テンキー入力モーダル -->
+    <div id="numpad-modal" class="fixed inset-0 bg-black bg-opacity-50 hidden items-center justify-center z-[150] p-4">
+        <div class="bg-white rounded-2xl w-full max-w-xs p-5 shadow-2xl">
+            <h3 class="text-lg font-bold mb-3 text-center text-gray-800" id="numpad-title">人数入力</h3>
+            <div class="bg-gray-100 border border-gray-300 rounded-xl p-3 mb-4 text-right text-4xl font-bold tracking-widest text-gray-800" id="numpad-display">0</div>
+            <div class="grid grid-cols-3 gap-3 mb-5">
+                <button type="button" onclick="numpadInput(1)" class="bg-white border border-gray-300 rounded-xl py-3 text-2xl font-bold shadow-sm">1</button>
+                <button type="button" onclick="numpadInput(2)" class="bg-white border border-gray-300 rounded-xl py-3 text-2xl font-bold shadow-sm">2</button>
+                <button type="button" onclick="numpadInput(3)" class="bg-white border border-gray-300 rounded-xl py-3 text-2xl font-bold shadow-sm">3</button>
+                <button type="button" onclick="numpadInput(4)" class="bg-white border border-gray-300 rounded-xl py-3 text-2xl font-bold shadow-sm">4</button>
+                <button type="button" onclick="numpadInput(5)" class="bg-white border border-gray-300 rounded-xl py-3 text-2xl font-bold shadow-sm">5</button>
+                <button type="button" onclick="numpadInput(6)" class="bg-white border border-gray-300 rounded-xl py-3 text-2xl font-bold shadow-sm">6</button>
+                <button type="button" onclick="numpadInput(7)" class="bg-white border border-gray-300 rounded-xl py-3 text-2xl font-bold shadow-sm">7</button>
+                <button type="button" onclick="numpadInput(8)" class="bg-white border border-gray-300 rounded-xl py-3 text-2xl font-bold shadow-sm">8</button>
+                <button type="button" onclick="numpadInput(9)" class="bg-white border border-gray-300 rounded-xl py-3 text-2xl font-bold shadow-sm">9</button>
+                <button type="button" onclick="numpadClear()" class="bg-red-50 text-red-500 border border-red-200 rounded-xl py-3 text-xl font-bold shadow-sm">C</button>
+                <button type="button" onclick="numpadInput(0)" class="bg-white border border-gray-300 rounded-xl py-3 text-2xl font-bold shadow-sm">0</button>
+                <button type="button" onclick="numpadBackspace()" class="bg-gray-100 border border-gray-300 rounded-xl py-3 text-xl font-bold shadow-sm text-gray-600"><i class="fas fa-backspace"></i></button>
+            </div>
+            <div class="flex space-x-3">
+                <button type="button" onclick="closeNumpadModal()" class="flex-1 py-3 bg-gray-200 text-gray-800 rounded-xl font-bold">キャンセル</button>
+                <button type="button" onclick="saveNumpadModal()" class="flex-1 py-3 bg-blue-600 text-white rounded-xl font-bold shadow-md">決定</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- カスタムアラート -->
+    <div id="custom-alert-modal" class="fixed inset-0 bg-black bg-opacity-50 hidden items-center justify-center z-[250] p-4">
+        <div class="bg-white rounded-2xl w-full max-w-sm p-6 shadow-2xl text-center">
+            <div id="alert-icon-container" class="w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4"></div>
+            <h3 class="text-xl font-bold mb-2 text-gray-800" id="alert-title">お知らせ</h3>
+            <p class="text-sm text-gray-600 mb-6 whitespace-pre-wrap text-center leading-relaxed" id="alert-message"></p>
+            <button type="button" onclick="closeCustomAlert()" class="w-full py-3 bg-blue-600 text-white rounded-xl font-bold shadow-md">OK</button>
+        </div>
+    </div>
+
+    <!-- カスタム確認 -->
+    <div id="custom-confirm-modal" class="fixed inset-0 bg-black bg-opacity-50 hidden items-center justify-center z-[250] p-4">
+        <div class="bg-white rounded-2xl w-full max-w-sm p-6 shadow-2xl">
+            <div id="confirm-icon-container" class="w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4 text-3xl"></div>
+            <h3 class="text-xl font-bold mb-2 text-gray-800 text-center" id="confirm-title">確認</h3>
+            <p class="text-sm text-gray-600 mb-6 whitespace-pre-wrap text-center leading-relaxed" id="confirm-message"></p>
+            <div class="flex space-x-3">
+                <button type="button" id="confirm-cancel-btn" onclick="closeCustomConfirm(false)" class="flex-1 py-3 bg-gray-100 text-gray-800 rounded-xl font-bold">キャンセル</button>
+                <button type="button" id="confirm-ok-btn" onclick="closeCustomConfirm(true)" class="flex-1 py-3 text-white rounded-xl font-bold shadow-md">実行</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ====================================================
+        // ★ GAS ウェブアプリURL（/exec で終わるURL）を貼り付け
+        // ====================================================
+        const GAS_BUS_API_URL = "ここに門司学園乗車人数カウンターのGASウェブアプリURLを貼り付け";
+
+        // 共通API呼び出しヘルパー（GitHub Pages -> GAS doPost）
+        async function callGasApi(action, payload) {
+            if (!GAS_BUS_API_URL || !GAS_BUS_API_URL.startsWith('http')) {
+                throw new Error('GAS_BUS_API_URL が設定されていません。');
+            }
+            const res = await fetch(GAS_BUS_API_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                body: JSON.stringify({ action: action, payload: payload })
+            });
+            const json = await res.json();
+            if (!json || json.success === false) {
+                throw new Error((json && json.message) ? json.message : '通信エラー');
+            }
+            return json.data;
+        }
+
+        // URLパラメータ取得（PWAでも ?date=... 等に対応）
+        const urlParams = new URLSearchParams(window.location.search);
+        const INIT_PARAM_DATE = urlParams.get('date') || '';
+        const INIT_PARAM_BUS = urlParams.get('bus') || '';
+        const INIT_PARAM_FLIGHT = urlParams.get('flight') || '';
+
+        let masterData = [], stopStates = {}, currentEditingStopIndex = null, saveTimeouts = {};
+        let alertResolver = null, confirmResolver = null, isReadOnlyMode = false, handMode = 'left';
+        let historyStack = [], currentHistoryIndex = -1, previousInputs = { date: '', bus: '', flight: '' };
+
+        const busSelect = document.getElementById('bus-select');
+        const flightSelect = document.getElementById('flight-select');
+        const stopsContainer = document.getElementById('stops-container');
+        const submitSection = document.getElementById('submit-section');
+        const readonlySubmitSection = document.getElementById('readonly-submit-section');
+        const readonlyBanner = document.getElementById('readonly-banner');
+        const dateInput = document.getElementById('date-input');
+        const saveStatus = document.getElementById('save-status');
+        const loadingIndicator = document.getElementById('loading-indicator');
+
+        const STORAGE_KEY = 'moji_bus_app_state_multi';
+        const STORAGE_KEY_GPS_DIST = 'moji_bus_app_gps_pass_dist';
+        const STORAGE_KEY_GPS_APPROACH_DIST = 'moji_bus_app_gps_approach_dist';
+
+        document.addEventListener('DOMContentLoaded', () => {
+            dateInput.valueAsDate = new Date();
+            const savedHandMode = localStorage.getItem('moji_bus_app_hand_mode');
+            if (savedHandMode === 'left' || savedHandMode === 'right') handMode = savedHandMode;
+            updateHandModeUI();
+
+            const savedGpsDist = localStorage.getItem(STORAGE_KEY_GPS_DIST);
+            if (savedGpsDist && !isNaN(parseInt(savedGpsDist, 10))) {
+                gpsPassDistance = parseInt(savedGpsDist, 10);
+                const el = document.getElementById('gps-pass-distance'); if (el) el.value = savedGpsDist;
+            }
+            const savedGpsApp = localStorage.getItem(STORAGE_KEY_GPS_APPROACH_DIST);
+            if (savedGpsApp && !isNaN(parseInt(savedGpsApp, 10))) {
+                gpsApproachDistance = parseInt(savedGpsApp, 10);
+                const el = document.getElementById('gps-approach-distance'); if (el) el.value = savedGpsApp;
+            }
+
+            initLidarModule();
+            loadMasterData();
+        });
+
+        function updatePreviousInputs() { previousInputs.date = dateInput.value; previousInputs.bus = busSelect.value; previousInputs.flight = flightSelect.value; }
+        function hasUnsavedChanges() {
+            if (isReadOnlyMode || !busSelect.value || !flightSelect.value) return false;
+            return Object.values(stopStates || {}).some(s => s.count > 0 || (s.memo && s.memo.trim() !== '') || s.isLocked);
+        }
+        async function checkUnsavedAndConfirm() {
+            if (hasUnsavedChanges()) {
+                return await showCustomConfirm('未送信のデータがあります', '現在の便のデータが「確定送信」されていません。\n別の便へ切り替えてもよろしいですか？', 'warning');
+            }
+            return true;
+        }
+        function updateDateWarningBanner() {
+            const banner = document.getElementById('date-warning-banner');
+            if (!dateInput.value || !banner) return;
+            const sd = new Date(dateInput.value); sd.setHours(0,0,0,0);
+            const td = new Date(); td.setHours(0,0,0,0);
+            banner.classList.toggle('hidden', sd.getTime() === td.getTime());
+        }
+        function checkAndWarnPastDate() {
+            if (isReadOnlyMode || !dateInput.value) return;
+            const sd = new Date(dateInput.value); sd.setHours(0,0,0,0);
+            const td = new Date(); td.setHours(0,0,0,0);
+            if (sd.getTime() !== td.getTime()) {
+                showCustomAlert('⚠️ 運行日の確認', '現在、カレンダーの日付が「今日」になっていません。', 'warning');
+            }
+        }
+
+        let gpsNaviEnabled = false, gpsSimEnabled = false, gpsStopStatus = {}, currentLat = 0, currentLng = 0;
+        let simTargetIndex = 0, simInterval = null, gpsWatchId = null, gpsPassDistance = 100, gpsApproachDistance = 300;
+
+        function openSettingsModal() { pauseLidarForModal(true); document.getElementById('settings-modal').classList.replace('hidden', 'flex'); }
+        function closeSettingsModal() { document.getElementById('settings-modal').classList.replace('flex', 'hidden'); pauseLidarForModal(false); }
+        function changeGpsPassDistance(val) { gpsPassDistance = parseInt(val, 10); localStorage.setItem(STORAGE_KEY_GPS_DIST, val); showCustomAlert('設定完了', `GPSの通過(緑)判定距離を ${gpsPassDistance}m に変更しました。`); }
+        function changeGpsApproachDistance(val) { gpsApproachDistance = parseInt(val, 10); localStorage.setItem(STORAGE_KEY_GPS_APPROACH_DIST, val); showCustomAlert('設定完了', `GPSの接近(黄)判定距離を ${gpsApproachDistance}m に変更しました。`); }
+
+        function getDistance(lat1, lng1, lat2, lng2) {
+            const R = 6371e3, dLat = (lat2 - lat1) * Math.PI / 180, dLng = (lng2 - lng1) * Math.PI / 180;
+            const a = Math.sin(dLat/2)**2 + Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLng/2)**2;
+            return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        }
+        function injectDummyCoordinatesIfNeeded() {
+            masterData.forEach(f => f.stops.forEach((s, i) => { if (!s.lat || !s.lng) { s.lat = 33.8200 + i * 0.005; s.lng = 130.8600 + i * 0.005; } }));
+        }
+        function toggleRealGps(enable) {
+            gpsNaviEnabled = enable;
+            if (enable) {
+                if (gpsSimEnabled) { document.getElementById('sim-gps-toggle-checkbox').checked = false; toggleGpsSimulation(false); }
+                injectDummyCoordinatesIfNeeded();
+                if ("geolocation" in navigator) {
+                    gpsWatchId = navigator.geolocation.watchPosition(pos => {
+                        currentLat = pos.coords.latitude; currentLng = pos.coords.longitude;
+                        updateLidarPositionFromGps(pos);
+                        const data = masterData.find(d => d.bus === busSelect.value && d.flight === flightSelect.value);
+                        if (data) evaluateGpsState(data);
+                    }, err => console.error(err), { enableHighAccuracy: true });
+                    showCustomAlert('GPSナビ開始', '位置情報の取得を開始しました。');
+                } else {
+                    showCustomAlert('エラー', 'GPS非対応です。', 'error');
+                    document.getElementById('real-gps-toggle-checkbox').checked = false; gpsNaviEnabled = false;
+                }
+            } else {
+                if (gpsWatchId !== null) { navigator.geolocation.clearWatch(gpsWatchId); gpsWatchId = null; }
+                gpsStopStatus = {}; clearGpsClasses();
+                if (!document.getElementById('lidar-gps-toggle').checked) { lidarSpeedKmh = null; lidarLat = null; lidarLng = null; }
+            }
+        }
+        function toggleGpsSimulation(enable) {
+            gpsSimEnabled = enable;
+            if (enable) {
+                if (gpsNaviEnabled) { document.getElementById('real-gps-toggle-checkbox').checked = false; toggleRealGps(false); }
+                const data = masterData.find(d => d.bus === busSelect.value && d.flight === flightSelect.value);
+                if (!data || data.stops.length < 2) { showCustomAlert('エラー', '有効な便を選択してください。', 'error'); document.getElementById('sim-gps-toggle-checkbox').checked = false; gpsSimEnabled = false; return; }
+                injectDummyCoordinatesIfNeeded();
+                const isGoing = data.type === '行き', startIdx = isGoing ? 0 : 1, ft = data.stops[startIdx];
+                currentLat = ft.lat - 0.003; currentLng = ft.lng - 0.003; simTargetIndex = startIdx; gpsStopStatus = {};
+                if (simInterval) clearInterval(simInterval);
+                simInterval = setInterval(() => {
+                    const endIdx = isGoing ? data.stops.length - 1 : data.stops.length;
+                    if (simTargetIndex >= endIdx) { document.getElementById('sim-gps-toggle-checkbox').checked = false; toggleGpsSimulation(false); return; }
+                    const target = data.stops[simTargetIndex], dist = getDistance(currentLat, currentLng, target.lat, target.lng);
+                    if (dist < 50) simTargetIndex++;
+                    if (dist > 0) { const r = Math.min(50 / dist, 1); currentLat += (target.lat - currentLat) * r; currentLng += (target.lng - currentLng) * r; }
+                    evaluateGpsState(data);
+                }, 500);
+            } else { if (simInterval) clearInterval(simInterval); gpsStopStatus = {}; clearGpsClasses(); }
+        }
+        function evaluateGpsState(data) {
+            if (!gpsNaviEnabled && !gpsSimEnabled) return;
+            const isGoing = data.type === '行き';
+            data.stops.forEach((stop, index) => {
+                if (!stop.lat || !stop.lng || (isGoing ? index === data.stops.length - 1 : index === 0)) return;
+                const dist = getDistance(currentLat, currentLng, stop.lat, stop.lng), state = stopStates[index];
+                let st = gpsStopStatus[index] || 'none';
+                if (dist <= gpsApproachDistance && (st === 'none' || st === 'approaching')) st = 'approaching';
+                else if (dist > gpsPassDistance && (st === 'approaching' || st === 'arrived')) st = isGoing ? ((state.count > 0 || state.isLocked) ? 'completed' : 'missed') : 'completed';
+                if (isGoing && (state.count > 0 || state.isLocked) && (st === 'approaching' || st === 'missed')) st = 'completed';
+                gpsStopStatus[index] = st;
+            });
+            applyGpsClasses();
+        }
+        function applyGpsClasses() {
+            Object.keys(gpsStopStatus).forEach(idx => {
+                const b = document.getElementById(`stop-block-${idx}`); if (!b) return;
+                b.classList.remove('!bg-yellow-200', '!bg-green-100', '!bg-red-200', 'animate-pulse');
+                if (gpsStopStatus[idx] === 'approaching') b.classList.add('!bg-yellow-200', 'animate-pulse');
+                else if (gpsStopStatus[idx] === 'completed') b.classList.add('!bg-green-100');
+                else if (gpsStopStatus[idx] === 'missed') b.classList.add('!bg-red-200', 'animate-pulse');
+            });
+        }
+        function clearGpsClasses() { document.querySelectorAll('[id^="stop-block-"]').forEach(b => b.classList.remove('!bg-yellow-200', '!bg-green-100', '!bg-red-200', 'animate-pulse')); }
+
+        let wakeLock = null;
+        async function toggleWakeLock(enable, silent = false) {
+            if (enable && 'wakeLock' in navigator) {
+                try { wakeLock = await navigator.wakeLock.request('screen'); if (!silent) showCustomAlert('常時点灯 ON', '画面が自動でスリープしなくなりました。'); }
+                catch (e) { const cb = document.getElementById('wake-lock-toggle-checkbox'); if (cb) cb.checked = false; }
+            } else if (!enable && wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+        }
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') { const cb = document.getElementById('wake-lock-toggle-checkbox'); if (cb && cb.checked) toggleWakeLock(true, true); }
+        });
+        function disableWakeLockAutomatically() { const cb = document.getElementById('wake-lock-toggle-checkbox'); if (cb && cb.checked) { cb.checked = false; toggleWakeLock(false, true); } }
+
+        function getCurrentTimeStr() { const n = new Date(); return n.getHours().toString().padStart(2, '0') + ':' + n.getMinutes().toString().padStart(2, '0'); }
+        function clearHistory() { historyStack = []; currentHistoryIndex = -1; updateUndoUI(); }
+        function pushHistory() {
+            if (isReadOnlyMode) return;
+            if (currentHistoryIndex < historyStack.length - 1) historyStack = historyStack.slice(0, currentHistoryIndex + 1);
+            historyStack.push({ states: JSON.parse(JSON.stringify(stopStates)), time: getCurrentTimeStr() });
+            if (historyStack.length > 50) historyStack.shift();
+            currentHistoryIndex = historyStack.length - 1; updateUndoUI();
+        }
+        function undoState() {
+            if (isReadOnlyMode || currentHistoryIndex <= 0) return;
+            currentHistoryIndex--;
+            stopStates = JSON.parse(JSON.stringify(historyStack[currentHistoryIndex].states));
+            const data = masterData.find(d => d.bus === busSelect.value && d.flight === flightSelect.value);
+            if (data) { renderStops(data); saveStateToLocal(); }
+            updateUndoUI(); refocusLidarIfActive();
+        }
+        function updateUndoUI() {
+            const btn = document.getElementById('undo-btn'), ht = document.getElementById('history-time');
+            if (!btn || !ht) return;
+            btn.disabled = currentHistoryIndex <= 0;
+            ht.textContent = currentHistoryIndex >= 0 ? historyStack[currentHistoryIndex].time + '時点' : '--:--時点';
+        }
+        function toggleHandMode() {
+            handMode = handMode === 'left' ? 'right' : 'left';
+            localStorage.setItem('moji_bus_app_hand_mode', handMode); updateHandModeUI();
+            const data = masterData.find(d => d.bus === busSelect.value && d.flight === flightSelect.value);
+            if (data && !stopsContainer.classList.contains('hidden')) renderStops(data);
+            refocusLidarIfActive();
+        }
+        function updateHandModeUI() {
+            const btn = document.getElementById('hand-mode-btn');
+            if (handMode === 'left') { btn.innerHTML = '<i class="fas fa-hand-paper mr-1"></i><span class="hidden sm:inline">左手用</span>'; btn.classList.replace('bg-green-500', 'bg-blue-500'); }
+            else { btn.innerHTML = '<i class="fas fa-hand-paper mr-1" style="transform:scaleX(-1);"></i><span class="hidden sm:inline">右手用</span>'; btn.classList.replace('bg-blue-500', 'bg-green-500'); }
+        }
+
+        function showCustomAlert(title, message, type = 'success') {
+            pauseLidarForModal(true);
+            return new Promise(resolve => {
+                const m = document.getElementById('custom-alert-modal'), ic = document.getElementById('alert-icon-container');
+                document.getElementById('alert-title').textContent = title;
+                document.getElementById('alert-message').textContent = message;
+                const map = { success: ['bg-green-100 text-green-500', 'fa-check-circle'], error: ['bg-red-100 text-red-500', 'fa-exclamation-circle'], warning: ['bg-orange-100 text-orange-500', 'fa-exclamation-triangle'], info: ['bg-blue-100 text-blue-500', 'fa-info-circle'] };
+                const [cls, icon] = map[type] || map.info;
+                ic.className = `w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4 text-3xl ${cls}`;
+                ic.innerHTML = `<i class="fas ${icon}"></i>`;
+                m.classList.replace('hidden', 'flex'); alertResolver = resolve;
+            });
+        }
+        function closeCustomAlert() { document.getElementById('custom-alert-modal').classList.replace('flex', 'hidden'); pauseLidarForModal(false); if (alertResolver) { alertResolver(); alertResolver = null; } }
+        function showCustomConfirm(title, message, type = 'danger') {
+            pauseLidarForModal(true);
+            return new Promise(resolve => {
+                const m = document.getElementById('custom-confirm-modal'), ic = document.getElementById('confirm-icon-container'), ok = document.getElementById('confirm-ok-btn');
+                document.getElementById('confirm-title').textContent = title;
+                document.getElementById('confirm-message').textContent = message;
+                if (type === 'danger') { ic.className = "w-16 h-16 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4 text-red-500 text-3xl"; ic.innerHTML = '<i class="fas fa-trash-alt"></i>'; ok.className = "flex-1 py-3 bg-red-600 text-white rounded-xl font-bold shadow-md"; ok.textContent = "データを消去"; }
+                else if (type === 'unlock') { ic.className = "w-16 h-16 bg-yellow-100 rounded-full flex items-center justify-center mx-auto mb-4 text-yellow-600 text-3xl"; ic.innerHTML = '<i class="fas fa-unlock-alt"></i>'; ok.className = "flex-1 py-3 bg-yellow-600 text-white rounded-xl font-bold shadow-md"; ok.textContent = "ロックを解除"; }
+                else if (type === 'warning') { ic.className = "w-16 h-16 bg-orange-100 rounded-full flex items-center justify-center mx-auto mb-4 text-orange-500 text-3xl"; ic.innerHTML = '<i class="fas fa-exclamation-triangle"></i>'; ok.className = "flex-1 py-3 bg-orange-500 text-white rounded-xl font-bold shadow-md"; ok.textContent = "移動する"; }
+                else { ic.className = "w-16 h-16 bg-blue-100 rounded-full flex items-center justify-center mx-auto mb-4 text-blue-600 text-3xl"; ic.innerHTML = '<i class="fas fa-paper-plane"></i>'; ok.className = "flex-1 py-3 bg-green-600 text-white rounded-xl font-bold shadow-md"; ok.textContent = "確定して送信"; }
+                m.classList.replace('hidden', 'flex'); confirmResolver = resolve;
+            });
+        }
+        function closeCustomConfirm(res) { document.getElementById('custom-confirm-modal').classList.replace('flex', 'hidden'); pauseLidarForModal(false); if (confirmResolver) { confirmResolver(res); confirmResolver = null; } }
+
+        async function loadMasterData() {
+            loadingIndicator.classList.remove('hidden');
+            try {
+                const dataString = await callGasApi('getInitialData', null);
+                masterData = JSON.parse(dataString);
+                initBusSelect();
+                if (INIT_PARAM_DATE && INIT_PARAM_BUS && INIT_PARAM_FLIGHT) applyUrlParams();
+                else restoreStateFromLocal();
+                updateDateWarningBanner();
+            } catch (err) {
+                showCustomAlert('データの読み込み失敗', 'データの読み込みに失敗しました。\n\n■ エラー:\n' + (err.message || err), 'error');
+            } finally {
+                loadingIndicator.classList.add('hidden');
+            }
+        }
+        function applyUrlParams() {
+            dateInput.value = INIT_PARAM_DATE;
+            if (Array.from(busSelect.options).some(o => o.value === INIT_PARAM_BUS)) {
+                busSelect.value = INIT_PARAM_BUS; updateFlightOptions();
+                if (Array.from(flightSelect.options).some(o => o.value === INIT_PARAM_FLIGHT)) { flightSelect.value = INIT_PARAM_FLIGHT; updatePreviousInputs(); updateStops(false); }
+            }
+        }
+        function initBusSelect() {
+            busSelect.innerHTML = '<option value="">号車</option>';
+            [...new Set(masterData.map(d => d.bus))].forEach(b => { const o = document.createElement('option'); o.value = b; o.textContent = b.replace('号車', '号'); busSelect.appendChild(o); });
+        }
+        function updateFlightOptions() {
+            flightSelect.innerHTML = '<option value="">便名</option>';
+            if (busSelect.value) {
+                flightSelect.disabled = false;
+                masterData.filter(d => d.bus === busSelect.value).forEach(f => { const o = document.createElement('option'); o.value = f.flight; o.textContent = f.flight; flightSelect.appendChild(o); });
+            } else flightSelect.disabled = true;
+        }
+        busSelect.addEventListener('change', async () => { if (await checkUnsavedAndConfirm()) { updateFlightOptions(); updatePreviousInputs(); updateStops(false); } else busSelect.value = previousInputs.bus; refocusLidarIfActive(); });
+        flightSelect.addEventListener('change', async () => { if (await checkUnsavedAndConfirm()) { updatePreviousInputs(); updateStops(false); } else flightSelect.value = previousInputs.flight; refocusLidarIfActive(); });
+        dateInput.addEventListener('change', async () => {
+            if (dateInput.value) { const sd = new Date(dateInput.value); sd.setHours(0,0,0,0); const td = new Date(); td.setHours(0,0,0,0); if (sd > td) { await showCustomAlert('日付の確認', '未来の日付が選択されました。本日に戻します。', 'error'); dateInput.valueAsDate = new Date(); } }
+            if (await checkUnsavedAndConfirm()) { updatePreviousInputs(); updateStops(false); } else dateInput.value = previousInputs.date;
+            refocusLidarIfActive();
+        });
+
+        function updateStops(isRestore = false) {
+            updateDateWarningBanner(); readonlyBanner.classList.add('hidden'); readonlySubmitSection.classList.add('hidden'); isReadOnlyMode = false; gpsStopStatus = {}; clearGpsClasses();
+            const data = masterData.find(d => d.bus === busSelect.value && d.flight === flightSelect.value);
+            if (!data) { stopsContainer.innerHTML = ''; stopsContainer.classList.add('hidden'); submitSection.classList.add('hidden'); return; }
+            if (!isRestore) {
+                let allStates = {}; try { allStates = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}'); } catch(e) {}
+                const key = `${dateInput.value}_${busSelect.value}_${flightSelect.value}`;
+                if (allStates[key]) { stopStates = allStates[key]; clearHistory(); pushHistory(); renderStops(data); stopsContainer.classList.remove('hidden'); submitSection.classList.remove('hidden'); setTimeout(checkAndWarnPastDate, 300); }
+                else checkPastRecordOnSheet(dateInput.value, busSelect.value, flightSelect.value, data);
+            } else { clearHistory(); pushHistory(); renderStops(data); stopsContainer.classList.remove('hidden'); submitSection.classList.remove('hidden'); setTimeout(checkAndWarnPastDate, 300); }
+        }
+        async function checkPastRecordOnSheet(dateStr, bus, flight, flightMasterData) {
+            loadingIndicator.classList.remove('hidden'); stopsContainer.classList.add('hidden'); submitSection.classList.add('hidden');
+            try {
+                const jsonResult = await callGasApi('getPastRecord', { dateStr, bus, flightKey: flight });
+                if (jsonResult) {
+                    const pastStops = JSON.parse(jsonResult); stopStates = {};
+                    flightMasterData.stops.forEach((s, i) => {
+                        const m = pastStops.find(p => p.name === s.name);
+                        stopStates[i] = m ? { count: m.count || 0, arrival: m.arrival || '--:--', departure: m.departure || '--:--', memo: m.memo || '', isLocked: false } : { count: 0, arrival: '--:--', departure: '--:--', memo: '', isLocked: false };
+                    });
+                    isReadOnlyMode = true; readonlyBanner.classList.replace('hidden', 'flex'); readonlySubmitSection.classList.remove('hidden'); disableWakeLockAutomatically();
+                } else {
+                    stopStates = {}; flightMasterData.stops.forEach((_, i) => stopStates[i] = { count: 0, arrival: '--:--', departure: '--:--', memo: '', isLocked: false });
+                    saveStateToLocal(); submitSection.classList.remove('hidden'); setTimeout(checkAndWarnPastDate, 300);
+                }
+            } catch (e) {
+                stopStates = {}; flightMasterData.stops.forEach((_, i) => stopStates[i] = { count: 0, arrival: '--:--', departure: '--:--', memo: '', isLocked: false });
+                submitSection.classList.remove('hidden');
+            } finally {
+                loadingIndicator.classList.add('hidden'); clearHistory(); pushHistory(); renderStops(flightMasterData); stopsContainer.classList.remove('hidden');
+            }
+        }
+        async function unlockReadOnlyMode() {
+            if (await showCustomConfirm('編集ロック解除', 'ロックを解除してデータを修正（上書き再送信）しますか？', 'unlock')) {
+                isReadOnlyMode = false; readonlyBanner.classList.add('hidden'); readonlySubmitSection.classList.add('hidden'); submitSection.classList.remove('hidden');
+                Object.keys(stopStates).forEach(k => stopStates[k].isLocked = false);
+                saveStateToLocal(); clearHistory(); pushHistory();
+                const data = masterData.find(d => d.bus === busSelect.value && d.flight === flightSelect.value);
+                if (data) renderStops(data);
+            }
+        }
+        function checkAndLockPrevious(currentIndex) {
+            if (isReadOnlyMode) return;
+            const data = masterData.find(d => d.bus === busSelect.value && d.flight === flightSelect.value);
+            if (!data || data.type !== '行き') return;
+            let changed = false; for (let i = 0; i < currentIndex; i++) if (stopStates[i] && !stopStates[i].isLocked) { stopStates[i].isLocked = true; changed = true; }
+            if (changed) { saveStateToLocal(); renderStops(data); }
+        }
+        function unlockStop(index) {
+            if (isReadOnlyMode) return; stopStates[index].isLocked = false; saveStateToLocal(); pushHistory();
+            const data = masterData.find(d => d.bus === busSelect.value && d.flight === flightSelect.value);
+            if (data) renderStops(data); refocusLidarIfActive();
+        }
+        function renderStops(flightData) {
+            stopsContainer.innerHTML = ''; const isGoing = flightData.type === '行き', isRightHand = handMode === 'right';
+            let stopHtmls = [];
+            flightData.stops.forEach((stop, index) => {
+                const state = stopStates[index], hasMemo = state.memo && state.memo.trim() !== '';
+                const memoBtnClass = hasMemo ? 'text-blue-600 bg-blue-100' : 'text-gray-400 active:bg-gray-100';
+                const isLocked = state.isLocked === true, isTotalDisplay = isGoing ? index === flightData.stops.length - 1 : index === 0;
+                const dis = isReadOnlyMode || isLocked, disAttr = dis ? 'disabled' : '', disCls = dis ? 'opacity-40 cursor-not-allowed' : '';
+                const unlockHtml = (isLocked && !isReadOnlyMode) ? `<button type="button" onclick="unlockStop(${index})" class="${isRightHand ? 'mr-2' : 'ml-2'} px-2 py-1 bg-yellow-100 text-yellow-700 text-xs rounded border border-yellow-300 font-bold shrink-0"><i class="fas fa-lock mr-1"></i>解除</button>` : '';
+                const countClick = dis ? '' : `onclick="openNumpadModal(${index}, '${stop.name}')"`;
+                const controlHtml = isTotalDisplay
+                    ? `<div class="flex items-center justify-center bg-blue-50 rounded-lg border border-blue-100 w-full min-h-[48px] ${isRightHand ? 'flex-row-reverse' : ''}"><span class="text-sm text-blue-800 ${isRightHand ? 'ml-2' : 'mr-2'}">累計:</span><span id="total-count-display" class="font-bold text-3xl text-blue-600">0</span><span class="text-sm text-blue-800 ${isRightHand ? 'mr-2' : 'ml-2'}">人</span></div>`
+                    : (isRightHand
+                        ? `<button type="button" ${disAttr} onclick="updateCount(${index}, -1)" class="flex-1 h-14 bg-red-50 rounded-lg text-red-500 ${disCls} text-4xl font-bold border border-red-100">ー</button><span id="count-${index}" ${countClick} class="w-14 text-center font-bold text-3xl">${state.count}</span><button type="button" ${disAttr} onclick="updateCount(${index}, 1)" class="flex-1 h-14 bg-blue-100 rounded-lg text-blue-600 ${disCls} text-4xl font-bold border border-blue-100">＋</button>`
+                        : `<button type="button" ${disAttr} onclick="updateCount(${index}, 1)" class="flex-1 h-14 bg-blue-100 rounded-lg text-blue-600 ${disCls} text-4xl font-bold border border-blue-100">＋</button><span id="count-${index}" ${countClick} class="w-14 text-center font-bold text-3xl">${state.count}</span><button type="button" ${disAttr} onclick="updateCount(${index}, -1)" class="flex-1 h-14 bg-red-50 rounded-lg text-red-500 ${disCls} text-4xl font-bold border border-red-100">ー</button>`);
+                const timeHtml = isGoing ? `<span class="text-sm text-gray-500 w-10 shrink-0 font-mono ${isRightHand ? 'text-right' : ''}">${stop.time}</span>` : '';
+                stopHtmls.push(`<div id="stop-block-${index}" class="bg-white rounded-xl shadow-sm px-2 py-1.5 border-l-4 border-blue-500 flex flex-col relative ${isLocked ? 'opacity-80 bg-gray-50' : ''}"><div class="flex justify-between items-center ${isRightHand ? 'flex-row-reverse' : ''}"><div class="flex items-baseline space-x-1 overflow-hidden items-center ${isRightHand ? 'flex-row-reverse space-x-reverse' : ''}">${timeHtml}<span class="font-bold text-gray-800 text-xl truncate flex-1 ${isRightHand ? 'text-right' : ''}">${stop.name}</span>${unlockHtml}</div><button type="button" ${disAttr} onclick="openMemoModal(${index}, '${stop.name}')" class="p-1 rounded-full ${memoBtnClass} ${disCls} shrink-0" id="memo-btn-${index}"><i class="fas fa-comment-dots text-xl"></i></button></div><div class="flex items-center justify-between w-full space-x-2 mt-1">${controlHtml}</div></div>`);
+            });
+            if (!isGoing && stopHtmls.length > 0) stopHtmls.push(stopHtmls.shift());
+            stopsContainer.innerHTML = stopHtmls.join('');
+            updateTotal(); if (gpsNaviEnabled || gpsSimEnabled) applyGpsClasses();
+        }
+        function resetUI() {
+            busSelect.value = ''; flightSelect.innerHTML = '<option value="">便名</option>'; flightSelect.disabled = true;
+            stopsContainer.innerHTML = ''; stopsContainer.classList.add('hidden'); submitSection.classList.add('hidden'); readonlySubmitSection.classList.add('hidden'); readonlyBanner.classList.add('hidden');
+            stopStates = {}; currentEditingStopIndex = null; isReadOnlyMode = false; clearHistory(); updateSaveStatus('待機中');
+        }
+        function saveStateToLocal() {
+            if (isReadOnlyMode || !busSelect.value || !flightSelect.value) return;
+            let allStates = {}; try { allStates = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}'); } catch(e) {}
+            allStates[`${dateInput.value}_${busSelect.value}_${flightSelect.value}`] = stopStates;
+            allStates['__last_active'] = { date: dateInput.value, bus: busSelect.value, flight: flightSelect.value };
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(allStates));
+        }
+        function restoreStateFromLocal() {
+            try {
+                const allStates = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}'), la = allStates['__last_active'];
+                if (la && la.bus && la.flight) {
+                    dateInput.value = la.date; busSelect.value = la.bus; updateFlightOptions(); flightSelect.value = la.flight;
+                    const k = `${la.date}_${la.bus}_${la.flight}`;
+                    if (allStates[k]) { stopStates = allStates[k]; updatePreviousInputs(); updateStops(true); }
+                }
+            } catch(e) {}
+        }
+        async function clearState() {
+            if (await showCustomConfirm('データの消去確認', '現在の一時入力データを消去しますか？', 'danger')) {
+                localStorage.removeItem(STORAGE_KEY); resetUI(); updatePreviousInputs(); updateDateWarningBanner();
+            }
+        }
+        function updateTotal() {
+            const el = document.getElementById('total-count-display'); if (!el) return;
+            const data = masterData.find(d => d.bus === busSelect.value && d.flight === flightSelect.value); if (!data) return;
+            const n = Object.keys(stopStates).length; let t = 0;
+            if (data.type === '行き') { for (let i = 0; i < n - 1; i++) t += stopStates[i].count; }
+            else { for (let i = 1; i < n; i++) t += stopStates[i].count; }
+            el.textContent = t;
+        }
+        function updateSaveStatus(status) {
+            saveStatus.textContent = status;
+            saveStatus.className = 'text-[10px] px-2 py-1 rounded text-white ' + (status === '保存中...' ? 'bg-yellow-500' : (status === '保存完了' ? 'bg-green-600' : (status.includes('失敗') ? 'bg-red-600' : 'bg-blue-700')));
+        }
+        function triggerAutoSave(index) {
+            if (isReadOnlyMode) return;
+            const state = stopStates[index], data = masterData.find(d => d.bus === busSelect.value && d.flight === flightSelect.value); if (!data) return;
+            const record = { date: dateInput.value, bus: busSelect.value, flightName: data.name, stopName: data.stops[index].name, arrival: state.arrival, departure: state.departure, count: state.count, memo: state.memo };
+            if (saveTimeouts[index]) clearTimeout(saveTimeouts[index]);
+            updateSaveStatus('保存中...');
+            saveTimeouts[index] = setTimeout(async () => {
+                try {
+                    await callGasApi('saveRecord', record);
+                    updateSaveStatus('保存完了'); setTimeout(() => { if (saveStatus.textContent === '保存完了') updateSaveStatus('待機中'); }, 2000);
+                } catch (e) { updateSaveStatus('保存失敗!'); }
+            }, 1200);
+        }
+        function updateCount(index, change) {
+            if (isReadOnlyMode || stopStates[index].isLocked) return;
+            const state = stopStates[index], data = masterData.find(d => d.bus === busSelect.value && d.flight === flightSelect.value);
+            if (data && data.type === '行き') { const ts = getCurrentTimeStr(); if (state.arrival === '--:--') state.arrival = ts; state.departure = ts; }
+            if (state.count + change >= 0) {
+                state.count += change; document.getElementById(`count-${index}`).textContent = state.count;
+                updateTotal(); saveStateToLocal(); if (data && data.type === '行き') checkAndLockPrevious(index);
+                pushHistory(); triggerAutoSave(index); if ((gpsNaviEnabled || gpsSimEnabled) && data) evaluateGpsState(data);
+            }
+            refocusLidarIfActive();
+        }
+        async function submitData() {
+            if (isReadOnlyMode) return;
+            const data = masterData.find(d => d.bus === busSelect.value && d.flight === flightSelect.value);
+            if (!await showCustomConfirm('運行日報の確定送信', 'この便の運行データを確定して送信しますか？', 'submit')) return;
+            Object.keys(saveTimeouts).forEach(k => clearTimeout(saveTimeouts[k]));
+            flushLidarLogsNow(false);
+            const n = Object.keys(stopStates).length; let totalCount = 0;
+            if (data.type === '行き') { for (let i = 0; i < n - 1; i++) totalCount += stopStates[i].count; }
+            else { for (let i = 1; i < n; i++) totalCount += stopStates[i].count; }
+            const payload = { date: dateInput.value, bus: busSelect.value, type: data.type, flightName: data.name, totalCount, stops: data.stops.map((s, i) => ({ name: s.name, scheduledTime: s.time, arrival: stopStates[i].arrival, departure: stopStates[i].departure, count: stopStates[i].count, memo: stopStates[i].memo })) };
+            const btn = document.getElementById('submit-btn'), orig = btn.innerHTML;
+            btn.disabled = true; btn.classList.replace('bg-green-600', 'bg-gray-400'); btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-2"></i>送信中...';
+            try {
+                await callGasApi('saveConfirmedData', payload);
+                await showCustomAlert('送信完了', 'スプレッドシートへ運行日報が正常に記録されました。', 'success');
+                isReadOnlyMode = true; submitSection.classList.add('hidden'); readonlySubmitSection.classList.remove('hidden'); readonlyBanner.classList.replace('hidden', 'flex');
+                renderStops(data); disableWakeLockAutomatically();
+            } catch (e) {
+                showCustomAlert('送信失敗', '詳細: ' + (e.message || e), 'error');
+            } finally {
+                btn.disabled = false; btn.classList.replace('bg-gray-400', 'bg-green-600'); btn.innerHTML = orig;
+            }
+        }
+
+        const memoModal = document.getElementById('memo-modal'), memoInput = document.getElementById('memo-input'), memoSaveBtn = document.getElementById('memo-save-btn');
+        function openMemoModal(index, stopName) {
+            pauseLidarForModal(true); currentEditingStopIndex = index;
+            document.getElementById('memo-modal-title').textContent = `${stopName} のメモ`; memoInput.value = stopStates[index].memo || '';
+            const dis = isReadOnlyMode || stopStates[index].isLocked;
+            memoInput.disabled = dis; memoSaveBtn.classList.toggle('hidden', dis);
+            memoModal.classList.replace('hidden', 'flex'); if (!dis) memoInput.focus();
+        }
+        function closeMemoModal() { memoModal.classList.replace('flex', 'hidden'); currentEditingStopIndex = null; pauseLidarForModal(false); }
+        function saveMemo() {
+            if (isReadOnlyMode || currentEditingStopIndex === null) return;
+            const i = currentEditingStopIndex; stopStates[i].memo = memoInput.value;
+            const btn = document.getElementById(`memo-btn-${i}`);
+            if (memoInput.value.trim()) { btn.classList.replace('text-gray-400', 'text-blue-600'); btn.classList.add('bg-blue-100'); }
+            else { btn.classList.replace('text-blue-600', 'text-gray-400'); btn.classList.remove('bg-blue-100'); }
+            saveStateToLocal(); pushHistory(); triggerAutoSave(i); closeMemoModal();
+        }
+
+        let currentNumpadIndex = null, currentNumpadValue = "0";
+        function openNumpadModal(index, stopName) {
+            if (isReadOnlyMode || stopStates[index].isLocked) return;
+            pauseLidarForModal(true); currentNumpadIndex = index; currentNumpadValue = stopStates[index].count.toString();
+            document.getElementById('numpad-title').textContent = `${stopName} の人数`;
+            document.getElementById('numpad-display').textContent = currentNumpadValue;
+            document.getElementById('numpad-modal').classList.replace('hidden', 'flex');
+        }
+        function closeNumpadModal() { document.getElementById('numpad-modal').classList.replace('flex', 'hidden'); currentNumpadIndex = null; pauseLidarForModal(false); }
+        function numpadInput(n) { currentNumpadValue = currentNumpadValue === "0" ? n.toString() : (currentNumpadValue.length < 3 ? currentNumpadValue + n : currentNumpadValue); document.getElementById('numpad-display').textContent = currentNumpadValue; }
+        function numpadClear() { currentNumpadValue = "0"; document.getElementById('numpad-display').textContent = "0"; }
+        function numpadBackspace() { currentNumpadValue = currentNumpadValue.length > 1 ? currentNumpadValue.slice(0, -1) : "0"; document.getElementById('numpad-display').textContent = currentNumpadValue; }
+        function saveNumpadModal() {
+            if (currentNumpadIndex !== null) {
+                const i = currentNumpadIndex, v = parseInt(currentNumpadValue, 10) || 0;
+                stopStates[i].count = v; document.getElementById(`count-${i}`).textContent = v;
+                updateTotal(); saveStateToLocal(); pushHistory(); triggerAutoSave(i);
+            }
+            closeNumpadModal();
+        }
+
+        // LiDARモジュール
+        const LIDAR_CONF_KEY = 'moji_bus_lidar_conf_v1', LIDAR_LOGS_KEY = 'moji_bus_lidar_unsent_v1';
+        let lidarEnabled = false, lidarMonitoring = true, lidarModalDepth = 0, lidarPrevDist = null, lidarPrevDistMs = 0;
+        let lidarSpeedKmh = null, lidarLat = null, lidarLng = null, lidarOwnGpsWatchId = null;
+        let lidarHtmlAudioMap = null, lidarAudioUnlocked = false, lidarLastAlertMs = 0;
+        let lidarRawBuffer = '', lidarLastCodeMs = 0, lidarLastBarClass = '', lidarSimTimer = null;
+        let lidarUnsentCache = [], lidarIsFlushing = false, lidarThrottleSec = null, lidarThrottleMin = null;
+
+        function initLidarModule() {
+            loadLidarSettings(); lidarUnsentCache = loadLidarLogsFromStorage(); setupLidarHidListeners(); updateLidarBarVisibility();
+            setInterval(() => flushLidarLogsNow(false), 10000);
+            window.addEventListener('online', () => flushLidarLogsNow(false));
+            document.addEventListener('click', () => { if (lidarEnabled && !lidarHtmlAudioMap) initLidarAudio(true); }, { passive: true });
+        }
+        function loadLidarSettings() {
+            try {
+                const c = JSON.parse(localStorage.getItem(LIDAR_CONF_KEY) || '{}');
+                lidarEnabled = c.enabled === true; document.getElementById('lidar-enabled-toggle').checked = lidarEnabled;
+                if (typeof c.sound === 'boolean') document.getElementById('lidar-sound-toggle').checked = c.sound;
+                if (typeof c.log === 'boolean') document.getElementById('lidar-log-toggle').checked = c.log;
+                if (typeof c.throttle === 'boolean') document.getElementById('lidar-throttle-toggle').checked = c.throttle;
+                if (typeof c.alertOnly === 'boolean') document.getElementById('lidar-alert-only-toggle').checked = c.alertOnly;
+                if (c.headway) document.getElementById('lidar-param-headway').value = c.headway;
+                if (c.ttc) document.getElementById('lidar-param-ttc').value = c.ttc;
+                if (c.minDist) document.getElementById('lidar-param-mindist').value = c.minDist;
+            } catch (e) {}
+        }
+        function saveLidarSettings() {
+            try { localStorage.setItem(LIDAR_CONF_KEY, JSON.stringify({ enabled: lidarEnabled, sound: document.getElementById('lidar-sound-toggle').checked, log: document.getElementById('lidar-log-toggle').checked, throttle: document.getElementById('lidar-throttle-toggle').checked, alertOnly: document.getElementById('lidar-alert-only-toggle').checked, headway: document.getElementById('lidar-param-headway').value, ttc: document.getElementById('lidar-param-ttc').value, minDist: document.getElementById('lidar-param-mindist').value })); } catch (e) {}
+        }
+        function toggleLidarFeature(enabled) {
+            lidarEnabled = enabled; saveLidarSettings(); updateLidarBarVisibility();
+            if (!enabled) { stopLidarSim(); const el = document.getElementById('lidar-hid-input'); if (el) el.blur(); }
+        }
+        function updateLidarBarVisibility() {
+            document.getElementById('lidar-bar').classList.toggle('hidden', !lidarEnabled);
+            const d = document.getElementById('lidar-detail-settings');
+            if (d) { d.classList.toggle('opacity-40', !lidarEnabled); d.classList.toggle('pointer-events-none', !lidarEnabled); }
+        }
+        function pauseLidarForModal(open) {
+            if (open) { lidarModalDepth++; const el = document.getElementById('lidar-hid-input'); if (el) el.blur(); }
+            else { lidarModalDepth = Math.max(0, lidarModalDepth - 1); if (lidarModalDepth === 0) refocusLidarIfActive(); }
+        }
+        function refocusLidarIfActive() {
+            if (!lidarEnabled || !lidarMonitoring || lidarModalDepth > 0) return;
+            const el = document.getElementById('lidar-hid-input'), t = document.activeElement ? document.activeElement.tagName : '';
+            if (el && t !== 'TEXTAREA' && t !== 'SELECT' && t !== 'INPUT') el.focus();
+        }
+        function onLidarBarTap(e) { if (e && e.target && e.target.closest('button')) return; initLidarAudio(true); if (lidarMonitoring) { const el = document.getElementById('lidar-hid-input'); if (el) el.focus(); } }
+        function toggleLidarMonitoring(e) {
+            if (e) e.stopPropagation(); lidarMonitoring = !lidarMonitoring;
+            const btn = document.getElementById('lidar-run-btn'), el = document.getElementById('lidar-hid-input');
+            if (!lidarMonitoring) { stopLidarSim(); flushLidarLogsNow(false); if (el) { el.value = ''; el.blur(); } btn.textContent = '▶️'; }
+            else { lidarPrevDist = null; btn.textContent = '⏹️'; if (el) el.focus(); }
+        }
+        function updateLidarPositionFromGps(pos) { lidarLat = Number(pos.coords.latitude.toFixed(6)); lidarLng = Number(pos.coords.longitude.toFixed(6)); lidarSpeedKmh = (pos.coords.speed !== null && pos.coords.speed >= 0) ? Number((pos.coords.speed * 3.6).toFixed(1)) : 0; }
+        function toggleLidarGps(enable) {
+            if (!enable) { if (lidarOwnGpsWatchId !== null && navigator.geolocation) { navigator.geolocation.clearWatch(lidarOwnGpsWatchId); lidarOwnGpsWatchId = null; } if (!gpsNaviEnabled) lidarSpeedKmh = null; return; }
+            if (gpsNaviEnabled || !navigator.geolocation) return;
+            lidarOwnGpsWatchId = navigator.geolocation.watchPosition(updateLidarPositionFromGps, () => {}, { enableHighAccuracy: true, maximumAge: 1000, timeout: 10000 });
+        }
+        function setupLidarHidListeners() {
+            const el = document.getElementById('lidar-hid-input'); if (!el) return;
+            el.addEventListener('keydown', e => {
+                if (!lidarEnabled || !lidarMonitoring || lidarModalDepth > 0) { e.preventDefault(); return; }
+                const code = e.code || '', key = e.key || '';
+                if (code === 'Enter' || code === 'NumpadEnter' || key === 'Enter') { e.preventDefault(); const t = lidarRawBuffer || el.value; lidarRawBuffer = ''; el.value = ''; lidarLastCodeMs = Date.now(); commitLidarToken(t); return; }
+                let ch = /^Digit[0-9]$/.test(code) ? code.charAt(5) : (/^Numpad[0-9]$/.test(code) ? code.charAt(6) : ((code === 'Period' || code === 'NumpadDecimal') ? '.' : ((code === 'Minus' || code === 'NumpadSubtract') ? '-' : (/^[0-9.\-]$/.test(key) ? key : ''))));
+                if (ch) { e.preventDefault(); lidarRawBuffer += ch; if (lidarRawBuffer.length > 24) lidarRawBuffer = lidarRawBuffer.slice(-12); lidarLastCodeMs = Date.now(); }
+            });
+        }
+        function commitLidarToken(raw) {
+            const s = String(raw || '').replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/[。．・]/g, '.').replace(/[ー―‐−]/g, '-').trim();
+            if (s.indexOf('---') !== -1) handleLidarDistance('---');
+            else { const m = s.match(/\d+(?:\.\d+)?/); if (m) handleLidarDistance(m[0]); }
+        }
+        function handleLidarDistance(token, simSpeedKmh) {
+            if (!lidarEnabled || !lidarMonitoring) return;
+            const nowMs = Date.now(), bar = document.getElementById('lidar-bar'), distEl = document.getElementById('lidar-dist-text'), statusEl = document.getElementById('lidar-status-text'), subEl = document.getElementById('lidar-sub-text'), ratioBar = document.getElementById('lidar-ratio-bar');
+            if (token === '---') { flushPendingLidarThrottle(); lidarPrevDist = null; bar.className = 'lidar-bar state-idle px-3 py-1.5 shadow-md relative'; distEl.innerHTML = '--.-<span class="text-xs font-bold ml-0.5">m</span>'; statusEl.textContent = '🔭 前方クリア'; return; }
+            const dist = parseFloat(token); if (isNaN(dist) || dist < 0) return;
+            const headway = parseFloat(document.getElementById('lidar-param-headway').value) || 2.0, ttcLimit = parseFloat(document.getElementById('lidar-param-ttc').value) || 2.5, minM = parseFloat(document.getElementById('lidar-param-mindist').value) || 3.0;
+            const spd = typeof simSpeedKmh === 'number' ? simSpeedKmh : lidarSpeedKmh, rec = Math.max(minM, (spd !== null ? spd / 3.6 : 0) * headway);
+            let closing = 0, ttc = null;
+            if (lidarPrevDist !== null && nowMs > lidarPrevDistMs) { const dt = (nowMs - lidarPrevDistMs) / 1000; if (dt > 0.05 && dt < 3.0) { closing = (lidarPrevDist - dist) / dt; if (closing > 0.5) ttc = dist / closing; } }
+            lidarPrevDist = dist; lidarPrevDistMs = nowMs;
+            let level = 'ok', text = '✅ 車間適正';
+            if (ttc !== null && ttc < ttcLimit && closing >= 1.5) { level = 'critical'; text = `💥 衝突危険！TTC ${ttc.toFixed(1)}秒`; }
+            else if (dist < rec * 0.65) { level = 'danger'; text = '🚨 車間危険'; }
+            else if (dist < rec) { level = 'warn'; text = '⚠️ 車間注意'; }
+            bar.className = `lidar-bar state-${level} px-3 py-1.5 shadow-md relative`;
+            distEl.innerHTML = `${dist.toFixed(2)}<span class="text-xs font-bold ml-0.5">m</span>`; statusEl.textContent = text;
+            subEl.textContent = `推奨 ${rec.toFixed(1)}m │ ${spd !== null ? spd.toFixed(0) : '--'}km/h │ 未送信:${lidarUnsentCache.length}`;
+            ratioBar.style.width = `${Math.min(100, Math.max(4, (dist / rec) * 100))}%`;
+            if (level !== 'ok') triggerLidarAlertSound(level);
+            if (document.getElementById('lidar-log-toggle').checked && (!document.getElementById('lidar-alert-only-toggle').checked || level !== 'ok')) {
+                const entry = { timestamp: formatLidarDateTime(new Date(nowMs)), bus: busSelect.value || '', flight: flightSelect.value || '', distance: Number(dist.toFixed(2)), recommended: Number(rec.toFixed(1)), speedKmh: spd !== null ? Number(spd.toFixed(1)) : '', closingSpeed: Number(closing.toFixed(2)), ttc: (ttc !== null && ttc < 99) ? Number(ttc.toFixed(2)) : '', status: text, lat: lidarLat, lng: lidarLng, note: typeof simSpeedKmh === 'number' ? 'シミュ' : '' };
+                if (document.getElementById('lidar-throttle-toggle').checked) { const s = Math.floor(nowMs / 1000); if (lidarThrottleSec === null) { lidarThrottleSec = s; lidarThrottleMin = entry; } else if (s === lidarThrottleSec) { if (entry.distance < lidarThrottleMin.distance) lidarThrottleMin = entry; } else { enqueueLidarLog(lidarThrottleMin); lidarThrottleSec = s; lidarThrottleMin = entry; } }
+                else enqueueLidarLog(entry);
+            }
+        }
+        function flushPendingLidarThrottle() { if (lidarThrottleMin) { enqueueLidarLog(lidarThrottleMin); lidarThrottleMin = null; lidarThrottleSec = null; } }
+        function loadLidarLogsFromStorage() { try { return JSON.parse(localStorage.getItem(LIDAR_LOGS_KEY) || '[]'); } catch (e) { return []; } }
+        function saveLidarLogsToStorage(arr) { lidarUnsentCache = arr; try { localStorage.setItem(LIDAR_LOGS_KEY, JSON.stringify(arr)); } catch (e) {} }
+        function enqueueLidarLog(entry) { lidarUnsentCache.push(entry); if (lidarUnsentCache.length > 500) lidarUnsentCache = lidarUnsentCache.slice(-500); saveLidarLogsToStorage(lidarUnsentCache); }
+        async function flushLidarLogsNow(showNotice) {
+            flushPendingLidarThrottle(); if (lidarIsFlushing || lidarUnsentCache.length === 0) { if (showNotice) showCustomAlert('送信完了', '未送信ログはありません。', 'info'); return; }
+            lidarIsFlushing = true; const batch = lidarUnsentCache.slice();
+            try { await callGasApi('recordLidarLogsBatch', batch); saveLidarLogsToStorage(lidarUnsentCache.slice(batch.length)); if (showNotice) showCustomAlert('送信完了', `車間距離ログ ${batch.length}件を保存しました。`, 'success'); }
+            catch (e) {} finally { lidarIsFlushing = false; }
+        }
+        function buildLidarWavUrl(tones) {
+            const sr = 22050; let total = 0; tones.forEach(t => total += Math.floor(sr * (t.dur + (t.gap || 0))));
+            const buf = new ArrayBuffer(44 + total * 2), v = new DataView(buf), ws = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+            ws(0, 'RIFF'); v.setUint32(4, 36 + total * 2, true); ws(8, 'WAVE'); ws(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); ws(36, 'data'); v.setUint32(40, total * 2, true);
+            let off = 44; tones.forEach(t => { const n = Math.floor(sr * t.dur), g = Math.floor(sr * (t.gap || 0)); for (let i = 0; i < n; i++) { const env = i < 150 ? i / 150 : (i > n - 250 ? Math.max(0, (n - i) / 250) : 1); v.setInt16(off, Math.floor(Math.sin(2 * Math.PI * t.freq * (i / sr)) * (t.vol || 0.8) * env * 32767), true); off += 2; } for (let i = 0; i < g; i++) { v.setInt16(off, 0, true); off += 2; } });
+            return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+        }
+        function ensureLidarHtmlAudio() {
+            if (lidarHtmlAudioMap) return;
+            lidarHtmlAudioMap = {
+                test: new Audio(buildLidarWavUrl([{ freq: 1050, dur: 0.12, gap: 0.04 }, { freq: 1400, dur: 0.16 }])),
+                warn: new Audio(buildLidarWavUrl([{ freq: 720, dur: 0.16, vol: 0.65 }])),
+                danger: new Audio(buildLidarWavUrl([{ freq: 1050, dur: 0.11, gap: 0.05, vol: 0.8 }, { freq: 1050, dur: 0.11, vol: 0.8 }])),
+                critical: new Audio(buildLidarWavUrl([{ freq: 1600, dur: 0.08, gap: 0.03, vol: 0.9 }, { freq: 1200, dur: 0.08, gap: 0.03, vol: 0.9 }, { freq: 1600, dur: 0.10, vol: 0.9 }]))
+            };
+        }
+        function initLidarAudio(silent) {
+            try { ensureLidarHtmlAudio(); if (!lidarAudioUnlocked) { lidarAudioUnlocked = true; Object.keys(lidarHtmlAudioMap).forEach(k => { if (!silent && k === 'test') return; const a = lidarHtmlAudioMap[k]; a.muted = true; const p = a.play(); if (p && p.then) p.then(() => { a.pause(); a.currentTime = 0; a.muted = false; }).catch(() => { a.muted = false; }); }); } if (!silent) playLidarHtmlSound('test'); } catch (e) {}
+        }
+        function playLidarHtmlSound(k) { try { ensureLidarHtmlAudio(); const a = lidarHtmlAudioMap[k]; if (!a) return; a.pause(); a.muted = false; a.currentTime = 0; const p = a.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {} }
+        function testLidarSound(e) { if (e) e.stopPropagation(); initLidarAudio(false); refocusLidarIfActive(); }
+        function triggerLidarAlertSound(level) {
+            if (!document.getElementById('lidar-sound-toggle').checked) return; const now = Date.now();
+            if (level === 'critical' && now - lidarLastAlertMs >= 450) { lidarLastAlertMs = now; playLidarHtmlSound('critical'); }
+            else if (level === 'danger' && now - lidarLastAlertMs >= 900) { lidarLastAlertMs = now; playLidarHtmlSound('danger'); }
+            else if (level === 'warn' && now - lidarLastAlertMs >= 1800) { lidarLastAlertMs = now; playLidarHtmlSound('warn'); }
+        }
+        function startLidarBrakeSim() {
+            stopLidarSim(); if (!lidarEnabled) { document.getElementById('lidar-enabled-toggle').checked = true; toggleLidarFeature(true); }
+            if (!lidarMonitoring) toggleLidarMonitoring(); initLidarAudio(true); closeSettingsModal();
+            let d = 28.0; lidarSimTimer = setInterval(() => { d -= 2.4; if (d < 2.0) { stopLidarSim(); return; } handleLidarDistance(d.toFixed(2), 55); }, 250);
+        }
+        function stopLidarSim() { if (lidarSimTimer) { clearInterval(lidarSimTimer); lidarSimTimer = null; } }
+        function formatLidarDateTime(d) { const p = n => (n < 10 ? '0' : '') + n; return `${d.getFullYear()}/${p(d.getMonth()+1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; }
+    </script>
+</body>
+</html>
